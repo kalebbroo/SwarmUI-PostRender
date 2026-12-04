@@ -520,7 +520,7 @@ public class PostRenderExtension : Extension
                 string lutNode = g.CreateNode(NodeNameLut, new JObject
                 {
                     ["image"] = g.FinalImageOut,
-                    ["lut_name"] = lName.Replace('\\', '/'), // Windows clients send backslashes; ComfyUI on Linux needs forward slashes
+                    ["lut_name"] = lName.Replace('\\', '/'),
                     ["log"] = g.UserInput.Get(LutLogSpace),
                     ["strength"] = g.UserInput.Get(LutStrength),
                 });
