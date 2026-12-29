@@ -220,9 +220,10 @@ public class PostRenderExtension : Extension
                 {
                     throw new SwarmUserErrorException("Post Render parameters specified, but feature isn't installed");
                 }
+                WGNodeData image = g.CurrentMedia.AsRawImage(g.CurrentVae);
                 string filmNode = g.CreateNode(NodeNameFilmGrain, new JObject
                 {
-                    ["image"] = g.FinalImageOut,
+                    ["image"] = image.Path,
                     ["gray_scale"] = grayScale,
                     ["grain_type"] = g.UserInput.Get(FGGrainType),
                     ["grain_sat"] = g.UserInput.Get(FGGrainSat),
@@ -234,7 +235,7 @@ public class PostRenderExtension : Extension
                     ["src_gamma"] = g.UserInput.Get(FGSrcGamma),
                     ["seed"] = g.UserInput.Get(FGSeed),
                 });
-                g.FinalImageOut = [filmNode, 0];
+                g.CurrentMedia = image.WithPath([filmNode, 0]);
             }
         }, StepPriority);
         StepPriority += 0.01f;
@@ -279,14 +280,15 @@ public class PostRenderExtension : Extension
                 {
                     throw new SwarmUserErrorException("Post Render parameters specified, but feature isn't installed");
                 }
+                WGNodeData image = g.CurrentMedia.AsRawImage(g.CurrentVae);
                 string vigNode = g.CreateNode(NodeNameVignette, new JObject
                 {
-                    ["image"] = g.FinalImageOut,
+                    ["image"] = image.Path,
                     ["intensity"] = vStr,
                     ["center_x"] = g.UserInput.Get(VPosX),
                     ["center_y"] = g.UserInput.Get(VPosY),
                 });
-                g.FinalImageOut = [vigNode, 0];
+                g.CurrentMedia = image.WithPath([vigNode, 0]);
             }
         }, StepPriority);
         StepPriority += 0.01f;
@@ -377,16 +379,17 @@ public class PostRenderExtension : Extension
                 {
                     throw new SwarmUserErrorException("Post Render parameters specified, but feature isn't installed");
                 }
+                WGNodeData image = g.CurrentMedia.AsRawImage(g.CurrentVae);
                 string depthAnything = g.CreateNode(NodeNameDepthMap, new JObject
                 {
-                    ["image"] = g.FinalImageOut,
+                    ["image"] = image.Path,
                     ["resolution"] = Int32.Parse(g.UserInput.Get(DMPreProcessorResolution)),
                     ["ckpt_name"] = g.UserInput.Get(DMPreProcessorModelName),
                 });
                 JArray map = [depthAnything, 0];
                 string blurNode = g.CreateNode(NodeNameDMBlur, new JObject
                 {
-                    ["image"] = g.FinalImageOut,
+                    ["image"] = image.Path,
                     ["depth_map"] = map,
                     ["blur_strength"] = g.UserInput.Get(DMBlurStrength),
                     ["focal_depth"] = g.UserInput.Get(DMFocalDepth),
@@ -395,7 +398,7 @@ public class PostRenderExtension : Extension
                     ["focal_range"] = g.UserInput.Get(DMFocalRange),
                     ["mask_blur"] = g.UserInput.Get(DMMaskBlur),
                 });
-                g.FinalImageOut = [blurNode, 0];
+                g.CurrentMedia = image.WithPath([blurNode, 0]);
             }
         }, StepPriority);
         StepPriority += 0.01f;
@@ -460,16 +463,17 @@ public class PostRenderExtension : Extension
                 {
                     throw new SwarmUserErrorException("Post Render parameters specified, but feature isn't installed");
                 }
+                WGNodeData image = g.CurrentMedia.AsRawImage(g.CurrentVae);
                 string blurNode = g.CreateNode(NodeNameRadialBlur, new JObject
                 {
-                    ["image"] = g.FinalImageOut,
+                    ["image"] = image.Path,
                     ["blur_strength"] = bStr,
                     ["center_x"] = g.UserInput.Get(RBPosX),
                     ["center_y"] = g.UserInput.Get(RBPosY),
                     ["focus_spread"] = g.UserInput.Get(RBFocusSpread),
                     ["steps"] = g.UserInput.Get(RBSteps),
                 });
-                g.FinalImageOut = [blurNode, 0];
+                g.CurrentMedia = image.WithPath([blurNode, 0]);
             }
         }, StepPriority);
         StepPriority += 0.01f;
@@ -517,14 +521,15 @@ public class PostRenderExtension : Extension
                 {
                     throw new SwarmUserErrorException("Post Render parameters specified, but feature isn't installed");
                 }
+                WGNodeData image = g.CurrentMedia.AsRawImage(g.CurrentVae);
                 string lutNode = g.CreateNode(NodeNameLut, new JObject
                 {
-                    ["image"] = g.FinalImageOut,
+                    ["image"] = image.Path,
                     ["lut_name"] = lName.Replace('\\', '/'),
                     ["log"] = g.UserInput.Get(LutLogSpace),
                     ["strength"] = g.UserInput.Get(LutStrength),
                 });
-                g.FinalImageOut = [lutNode, 0];
+                g.CurrentMedia = image.WithPath([lutNode, 0]);
             }
         }, StepPriority);
         StepPriority += 0.01f;
