@@ -1,12 +1,10 @@
 
-using Hardware.Info;
 using Newtonsoft.Json.Linq;
 using SwarmUI.Builtin_ComfyUIBackend;
 using SwarmUI.Core;
 using SwarmUI.Text2Image;
 using SwarmUI.Utils;
 using System.IO;
-using System.Runtime.InteropServices;
 
 namespace HellerCommaA.Extensions;
 
@@ -72,12 +70,39 @@ public class PostRenderExtension : Extension
     public T2IRegisteredParam<int> DMMaskBlur;
     #endregion
 
-    public override void OnPreLaunch()
+    /// <summary>Only visual outputs can use Post Render. Leave audio-only and model-loading workflows unchanged.</summary>
+    private static bool TryGetImage(WorkflowGenerator g, out WGNodeData image, out JArray alpha)
     {
-        base.OnPreLaunch();
-
+        image = null;
+        alpha = null;
+        if (g.UserInput.Get(T2IParamTypes.JustLoadModel, false) || g.CurrentMedia is null
+            || g.CurrentMedia.DataType == WGNodeData.DT_AUDIO || g.CurrentMedia.DataType == WGNodeData.DT_LATENT_AUDIO)
+        {
+            return false;
+        }
+        if (WorkflowGenerator.RestrictCustomNodes || !g.Features.Contains(FeatureFlagPostRender))
+        {
+            throw new SwarmUserErrorException("Post Render requires a ComfyUI backend with the ProPost custom nodes enabled.");
+        }
+        (image, alpha) = g.CurrentMedia.AsRawImageNoAlpha(g.CurrentVae);
+        return true;
     }
-    public override async void OnInit()
+
+    /// <summary>ProPost filters process RGB pixels. Keep the original alpha mask and any attached audio.</summary>
+    private static void SetFilteredImage(WorkflowGenerator g, WGNodeData image, JArray alpha, string filter)
+    {
+        if (alpha is not null)
+        {
+            filter = g.CreateNode("JoinImageWithAlpha", new JObject
+            {
+                ["image"] = new JArray(filter, 0),
+                ["alpha"] = alpha
+            });
+        }
+        g.CurrentMedia = image.WithPath([filter, 0], mayHaveAlpha: alpha is not null);
+    }
+
+    public override void OnInit()
     {
         base.OnInit();
         string path = Utilities.CombinePathWithAbsolute(Program.ServerSettings.Paths.ActualModelRoot, "luts");
@@ -86,21 +111,6 @@ public class PostRenderExtension : Extension
 
         const string remoteGit = "https://github.com/HellerCommaA/comfyui-propost";
         InstallableFeatures.RegisterInstallableFeature(new("ProPost", FeatureFlagPostRender, remoteGit, "HellerCommaA", "This will install ProPost nodes.\nDo you wish to install?"));
-        string extensionPath = Utilities.CombinePathWithAbsolute(Environment.CurrentDirectory, $"{ComfyUIBackendExtension.Folder}/DLNodes/comfyui-propost");
-        if (Directory.Exists(extensionPath))
-        {
-            // fix previously downloaded extension, since we switched repos branches
-            string remote = await Utilities.RunGitProcess($"remote -v", extensionPath);
-            if (remote.Contains("digitaljohn", StringComparison.OrdinalIgnoreCase))
-            {
-                await Utilities.RunGitProcess($"remote set-url origin {remoteGit}.git", extensionPath);
-            }
-            else
-            {
-                ComfyUIBackendExtension.FeaturesSupported.UnionWith([FeatureFlagPostRender]);
-                ComfyUIBackendExtension.FeaturesDiscardIfNotFound.UnionWith([FeatureFlagPostRender]);
-            }
-        }
         ScriptFiles.Add("assets/pro_post.js");
 
         T2IParamTypes.ConcatDropdownValsClean(ref LutModels,
@@ -214,15 +224,11 @@ public class PostRenderExtension : Extension
         WorkflowGenerator.AddStep(g =>
         {
             // only try one of these, if we have one we have them all
-            if (g.UserInput.TryGet(FGGrayScale, out bool grayScale))
+            if (g.UserInput.TryGet(FGGrayScale, out bool grayScale) && TryGetImage(g, out WGNodeData image, out JArray alpha))
             {
-                if (!g.Features.Contains(FeatureFlagPostRender))
-                {
-                    throw new SwarmUserErrorException("Post Render parameters specified, but feature isn't installed");
-                }
                 string filmNode = g.CreateNode(NodeNameFilmGrain, new JObject
                 {
-                    ["image"] = g.FinalImageOut,
+                    ["image"] = image.Path,
                     ["gray_scale"] = grayScale,
                     ["grain_type"] = g.UserInput.Get(FGGrainType),
                     ["grain_sat"] = g.UserInput.Get(FGGrainSat),
@@ -234,7 +240,7 @@ public class PostRenderExtension : Extension
                     ["src_gamma"] = g.UserInput.Get(FGSrcGamma),
                     ["seed"] = g.UserInput.Get(FGSeed),
                 });
-                g.FinalImageOut = [filmNode, 0];
+                SetFilteredImage(g, image, alpha, filmNode);
             }
         }, StepPriority);
         StepPriority += 0.01f;
@@ -251,6 +257,7 @@ public class PostRenderExtension : Extension
             Min: 0, Max: 1, Step: 0.01,
             ViewType: ParamViewType.SLIDER,
             Group: VigGroup,
+            FeatureFlag: FeatureFlagPostRender,
             OrderPriority: orderCounter++
         ));
         VPosX = T2IParamTypes.Register<float>(new($"{VIGNETTE_PREFIX} X Position",
@@ -273,20 +280,16 @@ public class PostRenderExtension : Extension
         ));
         WorkflowGenerator.AddStep(g =>
         {
-            if (g.UserInput.TryGet(VStrength, out float vStr))
+            if (g.UserInput.TryGet(VStrength, out float vStr) && vStr > 0 && TryGetImage(g, out WGNodeData image, out JArray alpha))
             {
-                if (!g.Features.Contains(FeatureFlagPostRender))
-                {
-                    throw new SwarmUserErrorException("Post Render parameters specified, but feature isn't installed");
-                }
                 string vigNode = g.CreateNode(NodeNameVignette, new JObject
                 {
-                    ["image"] = g.FinalImageOut,
+                    ["image"] = image.Path,
                     ["intensity"] = vStr,
                     ["center_x"] = g.UserInput.Get(VPosX),
                     ["center_y"] = g.UserInput.Get(VPosY),
                 });
-                g.FinalImageOut = [vigNode, 0];
+                SetFilteredImage(g, image, alpha, vigNode);
             }
         }, StepPriority);
         StepPriority += 0.01f;
@@ -371,31 +374,31 @@ public class PostRenderExtension : Extension
 
         WorkflowGenerator.AddStep(g =>
         {
-            if (g.UserInput.TryGet(DMBlurStrength, out float bStr))
+            if (g.UserInput.TryGet(DMBlurStrength, out float bStr) && TryGetImage(g, out WGNodeData image, out JArray alpha))
             {
-                if (!g.Features.Contains(FeatureFlagPostRender))
+                if (!ComfyUIBackendExtension.ControlNetPreprocessors.ContainsKey(NodeNameDepthMap))
                 {
-                    throw new SwarmUserErrorException("Post Render parameters specified, but feature isn't installed");
+                    throw new SwarmUserErrorException("Depth Map Blur requires DepthAnythingPreprocessor. Install the ControlNet preprocessors and restart ComfyUI.");
                 }
                 string depthAnything = g.CreateNode(NodeNameDepthMap, new JObject
                 {
-                    ["image"] = g.FinalImageOut,
+                    ["image"] = image.Path,
                     ["resolution"] = Int32.Parse(g.UserInput.Get(DMPreProcessorResolution)),
                     ["ckpt_name"] = g.UserInput.Get(DMPreProcessorModelName),
                 });
                 JArray map = [depthAnything, 0];
                 string blurNode = g.CreateNode(NodeNameDMBlur, new JObject
                 {
-                    ["image"] = g.FinalImageOut,
+                    ["image"] = image.Path,
                     ["depth_map"] = map,
-                    ["blur_strength"] = g.UserInput.Get(DMBlurStrength),
+                    ["blur_strength"] = bStr,
                     ["focal_depth"] = g.UserInput.Get(DMFocalDepth),
                     ["focus_spread"] = g.UserInput.Get(DMFocusSpread),
                     ["steps"] = g.UserInput.Get(DMSteps),
                     ["focal_range"] = g.UserInput.Get(DMFocalRange),
                     ["mask_blur"] = g.UserInput.Get(DMMaskBlur),
                 });
-                g.FinalImageOut = [blurNode, 0];
+                SetFilteredImage(g, image, alpha, blurNode);
             }
         }, StepPriority);
         StepPriority += 0.01f;
@@ -454,22 +457,18 @@ public class PostRenderExtension : Extension
 
         WorkflowGenerator.AddStep(g =>
         {
-            if (g.UserInput.TryGet(RBStrength, out float bStr))
+            if (g.UserInput.TryGet(RBStrength, out float bStr) && TryGetImage(g, out WGNodeData image, out JArray alpha))
             {
-                if (!g.Features.Contains(FeatureFlagPostRender))
-                {
-                    throw new SwarmUserErrorException("Post Render parameters specified, but feature isn't installed");
-                }
                 string blurNode = g.CreateNode(NodeNameRadialBlur, new JObject
                 {
-                    ["image"] = g.FinalImageOut,
+                    ["image"] = image.Path,
                     ["blur_strength"] = bStr,
                     ["center_x"] = g.UserInput.Get(RBPosX),
                     ["center_y"] = g.UserInput.Get(RBPosY),
                     ["focus_spread"] = g.UserInput.Get(RBFocusSpread),
                     ["steps"] = g.UserInput.Get(RBSteps),
                 });
-                g.FinalImageOut = [blurNode, 0];
+                SetFilteredImage(g, image, alpha, blurNode);
             }
         }, StepPriority);
         StepPriority += 0.01f;
@@ -511,20 +510,16 @@ public class PostRenderExtension : Extension
 
         WorkflowGenerator.AddStep(g =>
         {
-            if (g.UserInput.TryGet(LutName, out string lName))
+            if (g.UserInput.TryGet(LutName, out string lName) && TryGetImage(g, out WGNodeData image, out JArray alpha))
             {
-                if (!g.Features.Contains(FeatureFlagPostRender))
-                {
-                    throw new SwarmUserErrorException("Post Render parameters specified, but feature isn't installed");
-                }
                 string lutNode = g.CreateNode(NodeNameLut, new JObject
                 {
-                    ["image"] = g.FinalImageOut,
+                    ["image"] = image.Path,
                     ["lut_name"] = lName.Replace('\\', '/'),
                     ["log"] = g.UserInput.Get(LutLogSpace),
                     ["strength"] = g.UserInput.Get(LutStrength),
                 });
-                g.FinalImageOut = [lutNode, 0];
+                SetFilteredImage(g, image, alpha, lutNode);
             }
         }, StepPriority);
         StepPriority += 0.01f;
