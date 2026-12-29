@@ -72,6 +72,23 @@ public class PostRenderExtension : Extension
     public T2IRegisteredParam<int> DMMaskBlur;
     #endregion
 
+    /// <summary>Only visual outputs can use Post Render. Leave audio-only and model-loading workflows unchanged.</summary>
+    private static bool TryGetImage(WorkflowGenerator g, out WGNodeData image)
+    {
+        image = null;
+        if (g.UserInput.Get(T2IParamTypes.JustLoadModel, false) || g.CurrentMedia is null
+            || g.CurrentMedia.DataType == WGNodeData.DT_AUDIO || g.CurrentMedia.DataType == WGNodeData.DT_LATENT_AUDIO)
+        {
+            return false;
+        }
+        if (!g.Features.Contains(FeatureFlagPostRender))
+        {
+            throw new SwarmUserErrorException("Post Render parameters specified, but feature isn't installed");
+        }
+        image = g.CurrentMedia.AsRawImage(g.CurrentVae);
+        return true;
+    }
+
     public override void OnPreLaunch()
     {
         base.OnPreLaunch();
@@ -214,13 +231,8 @@ public class PostRenderExtension : Extension
         WorkflowGenerator.AddStep(g =>
         {
             // only try one of these, if we have one we have them all
-            if (g.UserInput.TryGet(FGGrayScale, out bool grayScale))
+            if (g.UserInput.TryGet(FGGrayScale, out bool grayScale) && TryGetImage(g, out WGNodeData image))
             {
-                if (!g.Features.Contains(FeatureFlagPostRender))
-                {
-                    throw new SwarmUserErrorException("Post Render parameters specified, but feature isn't installed");
-                }
-                WGNodeData image = g.CurrentMedia.AsRawImage(g.CurrentVae);
                 string filmNode = g.CreateNode(NodeNameFilmGrain, new JObject
                 {
                     ["image"] = image.Path,
@@ -274,13 +286,8 @@ public class PostRenderExtension : Extension
         ));
         WorkflowGenerator.AddStep(g =>
         {
-            if (g.UserInput.TryGet(VStrength, out float vStr))
+            if (g.UserInput.TryGet(VStrength, out float vStr) && TryGetImage(g, out WGNodeData image))
             {
-                if (!g.Features.Contains(FeatureFlagPostRender))
-                {
-                    throw new SwarmUserErrorException("Post Render parameters specified, but feature isn't installed");
-                }
-                WGNodeData image = g.CurrentMedia.AsRawImage(g.CurrentVae);
                 string vigNode = g.CreateNode(NodeNameVignette, new JObject
                 {
                     ["image"] = image.Path,
@@ -373,13 +380,8 @@ public class PostRenderExtension : Extension
 
         WorkflowGenerator.AddStep(g =>
         {
-            if (g.UserInput.TryGet(DMBlurStrength, out float bStr))
+            if (g.UserInput.TryGet(DMBlurStrength, out float bStr) && TryGetImage(g, out WGNodeData image))
             {
-                if (!g.Features.Contains(FeatureFlagPostRender))
-                {
-                    throw new SwarmUserErrorException("Post Render parameters specified, but feature isn't installed");
-                }
-                WGNodeData image = g.CurrentMedia.AsRawImage(g.CurrentVae);
                 string depthAnything = g.CreateNode(NodeNameDepthMap, new JObject
                 {
                     ["image"] = image.Path,
@@ -457,13 +459,8 @@ public class PostRenderExtension : Extension
 
         WorkflowGenerator.AddStep(g =>
         {
-            if (g.UserInput.TryGet(RBStrength, out float bStr))
+            if (g.UserInput.TryGet(RBStrength, out float bStr) && TryGetImage(g, out WGNodeData image))
             {
-                if (!g.Features.Contains(FeatureFlagPostRender))
-                {
-                    throw new SwarmUserErrorException("Post Render parameters specified, but feature isn't installed");
-                }
-                WGNodeData image = g.CurrentMedia.AsRawImage(g.CurrentVae);
                 string blurNode = g.CreateNode(NodeNameRadialBlur, new JObject
                 {
                     ["image"] = image.Path,
@@ -515,13 +512,8 @@ public class PostRenderExtension : Extension
 
         WorkflowGenerator.AddStep(g =>
         {
-            if (g.UserInput.TryGet(LutName, out string lName))
+            if (g.UserInput.TryGet(LutName, out string lName) && TryGetImage(g, out WGNodeData image))
             {
-                if (!g.Features.Contains(FeatureFlagPostRender))
-                {
-                    throw new SwarmUserErrorException("Post Render parameters specified, but feature isn't installed");
-                }
-                WGNodeData image = g.CurrentMedia.AsRawImage(g.CurrentVae);
                 string lutNode = g.CreateNode(NodeNameLut, new JObject
                 {
                     ["image"] = image.Path,
